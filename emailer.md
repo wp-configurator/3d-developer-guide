@@ -79,7 +79,7 @@ array( 'timestamp' => strtotime( 'next Monday 9:00 AM' ), 'subject' => '...', 'm
 
 ## Mail Tags
 
-Mail tags are placeholders replaced with dynamic values at send time. Use `{tag_name}` syntax in the subject or message body.
+Mail tags are placeholders replaced with dynamic values at send time. Use `{tag_name}` syntax in the subject or message body. The subject is sent as plain text: entities such as `&#039;` are decoded and runs of spaces become one.
 
 ### Built-in Tags
 
@@ -87,7 +87,7 @@ Mail tags are placeholders replaced with dynamic values at send time. Use `{tag_
 |-----|--------|
 | `{site_name}` | WordPress blog name |
 | `{site_url}` | WordPress site URL |
-| `{customer_name}` | Display name looked up from the recipient email address |
+| `{customer_name}` | The name the customer entered (`$args['name']`), or else the display name of the account with the recipient's email address. Starts with a space. |
 | `{notes}` | Value of `$args['notes']`, passed through `wpautop` |
 
 ### Registering a Custom Tag

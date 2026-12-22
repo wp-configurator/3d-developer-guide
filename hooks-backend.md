@@ -7,7 +7,7 @@
 
 Actions and filters available in the WordPress admin - covering the configurator editor and general admin/settings areas.
 
-Modules document their own hooks in their own guides. For the editor side of Custom Fields (`wp3dconf/custom_fields/settings_controls`, `editor_payload`, `type_definition`) see [custom-fields.md](custom-fields.md#extension-points).
+Modules document their own hooks in their own guides. For the editor side of Custom Fields (`wp3dconf/custom_fields/settings_controls`, `editor_payload`, `type_definition`) see [custom-fields.md](custom-fields.md#extension-points). For the `wp3dconf/analytics/*` hooks see [analytics.md](analytics.md#hooks).
 
 ---
 
@@ -75,11 +75,12 @@ Fires after the 3D model has been loaded in the editor canvas.
 
 #### `wp3dconf/editor/configurator-saved`
 
-Fires after the configurator has been successfully saved.
+Fires after the configurator has been successfully saved with **Save** (or autosave). Not fired by **Save draft**: see `configurator-draft-saved`.
 
 | Parameter | Type   | Description |
 |-----------|--------|-------------|
 | `store`   | Object | The editor Pinia store |
+| `data`    | Object | The server's response data. Modules can add to it with the PHP filter `wp3dconf/editor/save_configurator_response` *(1.5.0)* |
 
 ```js
 window.addEventListener('wp3dconf/editor:ready', function() {
@@ -90,6 +91,17 @@ window.addEventListener('wp3dconf/editor:ready', function() {
   }, 10);
 });
 ```
+
+---
+
+#### `wp3dconf/editor/configurator-draft-saved`
+
+*Since 1.5.0.* Fires after a successful **Save draft**. Module data posted through `wp3dconf/editor/configurator-data` is only stored on a draft by modules that hook the PHP action `wp3dconf/editor/save_draft`, which is why this is separate from `configurator-saved`.
+
+| Parameter | Type   | Description |
+|-----------|--------|-------------|
+| `store`   | Object | The editor Pinia store |
+| `data`    | Object | The server's response data, `{ post_id, ... }` plus anything modules added |
 
 ---
 
@@ -198,12 +210,13 @@ window.WP3dConf.doAction('wp3dconf/editor/trigger-save');
 
 #### `wp3dconf/editor/configurator-data`
 
-Filters the `FormData` object before it is submitted to the server on save. Use this to append additional fields.
+Filters the `FormData` object before it is submitted to the server on save. Use this to append additional fields. Since 1.5.0 it is applied to **Save draft** too, with `isDraft: true`; the server stores your field on a draft only if you hook `wp3dconf/editor/save_draft`.
 
 | Parameter  | Type     | Description |
 |------------|----------|-------------|
 | `formData` | FormData | The form data object being submitted |
 | `store`    | Object   | The editor Pinia store |
+| `isDraft`  | Boolean  | `true` on **Save draft**, absent otherwise *(1.5.0)* |
 
 ```js
 addFilter('wp3dconf/editor/configurator-data', function(formData, { store }) {
@@ -250,6 +263,20 @@ add_action( 'wp3dconf/editor/after_enqueue', function() {
 
 ---
 
+#### `wp3dconf/editor/save_draft`
+
+*Since 1.5.0.* Fires after **Save draft** has stored a configurator's core meta: the draft counterpart of `wp3dconf/editor/save_configurator`, with the same checks already done (nonce, post ID and `edit_post`). It is separate so modules already hooked on `save_configurator` do not start running on drafts. A module whose data must save with a draft hooks both; `Module_Base` hooks only `save_configurator`.
+
+| Parameter  | Type | Description |
+|------------|------|-------------|
+| `$post_id` | Int  | Configurator post ID |
+
+```php
+add_action( 'wp3dconf/editor/save_draft', array( $my_module, 'save_from_configurator' ) );
+```
+
+---
+
 ## PHP Admin Actions
 
 #### `wp3dconf/admin/register_post_types`
@@ -283,6 +310,34 @@ add_action( 'wp3dconf/admin/register_submenus', function() {
 
 ---
 
+#### `wp3dconf/admin/duplicated_configurator`
+
+*Since 1.5.0.* Fires after a configurator is duplicated (the **Duplicate** row action) and all its post meta copied to the new draft. The copy keeps every layer uid of its source, so a module that keeps per-layer data outside post meta, in its own table for example, copies it here by uid. Runs before the response is sent: do not print anything.
+
+| Parameter      | Type | Description |
+|----------------|------|-------------|
+| `$new_post_id` | Int  | The new configurator (always a draft) |
+| `$post_id`     | Int  | The configurator it was copied from |
+
+```php
+add_action( 'wp3dconf/admin/duplicated_configurator', function( $new_post_id, $post_id ) {
+  my_addon_copy_rows( $post_id, $new_post_id );
+}, 10, 2 );
+```
+
+---
+
+#### `wp3dconf/import/created`
+
+*Since 1.5.0. Pro.* Fires after an imported configurator is created and its post meta written. The place to write the section your module added to the export file with `wp3dconf/export/data`. The new configurator keeps the exported layer uids. Imports run in a background batch that may have **no current user**: the upload was already checked (nonce and `manage_options`), so do not check capabilities here.
+
+| Parameter      | Type  | Description |
+|----------------|-------|-------------|
+| `$post_id`     | Int   | The new configurator (a draft) |
+| `$import_data` | Array | The whole decoded file: `version`, `data` and module sections |
+
+---
+
 ## PHP Admin Filters
 
 > If you're building a module rather than a standalone addon, prefer overriding
@@ -291,6 +346,68 @@ add_action( 'wp3dconf/admin/register_submenus', function() {
 > filters directly — see [`extend-modules.md`](extend-modules.md). They exist
 > as plain WordPress filters too because `Module_Base` itself is built on top
 > of them.
+
+#### `wp3dconf/editor/save_configurator_response`
+
+*Since 1.5.0.* Filters the data the editor receives after a successful **Save** or **Save draft**. A module reports back to its editor UI here, for example values it could not write because they changed since the editor loaded them. Add keys under your module's name; the core keys (`message`, or `post_id` on a draft) are always kept. The editor passes the data to `wp3dconf/editor/configurator-saved` / `configurator-draft-saved`, and `createHostSaveSync()` to `onSaved` / `onDraftSaved`.
+
+| Parameter   | Type  | Description |
+|-------------|-------|-------------|
+| `$response` | Array | Response data |
+| `$post_id`  | Int   | Configurator post ID |
+| `$is_draft` | Bool  | `true` for **Save draft** |
+
+```php
+add_filter( 'wp3dconf/editor/save_configurator_response', function( $response, $post_id ) {
+  $response['my_module'] = array( 'conflicts' => my_module_conflicts( $post_id ) );
+  return $response;
+}, 10, 2 );
+```
+
+---
+
+#### `wp3dconf/export/data`
+
+*Since 1.5.0. Pro.* Filters a configurator's export file before it is encoded. Add your module's data as a **sibling key of `data`**, never inside it: everything under `data` is written back as post meta on import, with no allowlist. `$context` is `'admin'` for the Export page (`manage_options`) or `'editor'` for the editor's Export button (`edit_posts` only), so leave out anything an editor should not be able to read.
+
+| Parameter  | Type   | Description |
+|------------|--------|-------------|
+| `$export`  | Array  | `version`, `data` and any module sections |
+| `$post_id` | Int    | Configurator being exported |
+| `$context` | String | `'admin'` or `'editor'` |
+
+```php
+add_filter( 'wp3dconf/export/data', function( $export, $post_id, $context ) {
+  if ( 'admin' === $context ) {
+    $export['my-addon'] = my_addon_rows( $post_id );
+  }
+  return $export;
+}, 10, 3 );
+```
+
+---
+
+#### `wp3dconf/import/validate`
+
+*Since 1.5.0. Pro.* Filters whether a decoded import file may be imported, before anything is created. Check the shape of your own section here and return a `WP_Error` to refuse the whole file, so a malformed import creates nothing. Pass an incoming error through unchanged. Same background context as `wp3dconf/import/created`: no capability checks.
+
+| Parameter      | Type            | Description |
+|----------------|-----------------|-------------|
+| `$valid`       | true\|WP_Error | `true` to import |
+| `$import_data` | Array           | The whole decoded file |
+
+```php
+add_filter( 'wp3dconf/import/validate', function( $valid, $import_data ) {
+  if ( is_wp_error( $valid ) || ! isset( $import_data['my-addon'] ) ) {
+    return $valid;
+  }
+  return is_array( $import_data['my-addon'] )
+    ? $valid
+    : new WP_Error( 'my_addon_import', __( 'Invalid My Addon data.', 'my-addon' ) );
+}, 10, 2 );
+```
+
+---
 
 #### `wp3dconf/import/remap_attachments`
 
@@ -311,6 +428,86 @@ add_filter( 'wp3dconf/import/remap_attachments', function( $meta_data, $id_map )
   return $meta_data;
 }, 10, 2 );
 ```
+
+---
+
+#### `wp3dconf/store/providers`
+
+*Since 1.4.1.* The store plugins the configurator can ask about products, in priority order; `WP3DCONF\Store` uses the first whose `is_active()` is true. The WooCommerce module adds `WC_Store`. Add a `WP3DCONF\Store_Provider` subclass for another store plugin; it answers `get_name()` and `get_product_sku( $product_id )`, which Discount Rules uses for "The base price of products with these SKUs". Providers are collected on first use; call `Store::reset()` after adding one later.
+
+| Parameter    | Type  | Description |
+|--------------|-------|-------------|
+| `$providers` | Array | `Store_Provider` instances |
+
+---
+
+#### `wp3dconf/stock/stores`
+
+*Since 1.4.1. Pro, Stock Management module.* The store plugins that take and return option stock. Defaults to `WC_Stock`. Add a `WP3DCONF\StockManagement\Stock_Store` subclass for another store plugin: `register()` adds its cart, checkout and order hooks, and runs once, after all plugins load, for every store whose `is_available()` is true. `get_capability()` decides who may manage stock.
+
+| Parameter | Type  | Description |
+|-----------|-------|-------------|
+| `$stores` | Array | `Stock_Store` instances |
+
+---
+
+#### `wp3dconf/layer_sku/enabled`
+
+*Since 1.4.1.* Whether options carry a SKU (`WP3DCONF\Layer_Sku`, the `sm_sku` layer setting). While true, the editor shows a **SKU** field in an option's Price Settings, and summaries (cart, order, emails, quotes, PDF) show "SKU: …" after the option. Stock Management and Discount Rules return true; a module that reads option SKUs should do the same. A saved SKU is kept and cleaned either way.
+
+| Parameter  | Type | Description |
+|------------|------|-------------|
+| `$enabled` | Bool | Default `false` |
+
+```php
+add_filter( 'wp3dconf/layer_sku/enabled', '__return_true' );
+```
+
+---
+
+#### `wp3dconf/stock/dashboard_columns`
+
+*Since 1.5.0. Pro, Stock Management module.* Filters the columns other modules add to the **3D Configurators → Stock** dashboard and its CSV, after *Price before discount*. Headings are plain text.
+
+| Parameter    | Type  | Description |
+|--------------|-------|-------------|
+| `$columns`   | Array | Column key => heading |
+| `$config_id` | Int   | Configurator shown, or `0` for the all-configurators download |
+
+---
+
+#### `wp3dconf/stock/dashboard_rows`
+
+*Since 1.5.0. Pro, Stock Management module.* Filters one configurator's dashboard rows. Each row has `uid`, `name`, `path` (names of the layers above), `sku`, `managed`, `quantity`, `status` (`instock`, `low`, `onbackorder`, `outofstock`), `regular`, `sale`, `price` and `cells`. Put your columns' values in `cells`, under the keys you added: a float is shown and exported as a price, anything else as plain text (newlines become line breaks on screen).
+
+| Parameter    | Type  | Description |
+|--------------|-------|-------------|
+| `$rows`      | Array | Rows, in editor order |
+| `$config_id` | Int   | Configurator ID |
+
+```php
+add_filter( 'wp3dconf/stock/dashboard_columns', function( $columns ) {
+  $columns['my_supplier'] = __( 'Supplier', 'my-addon' );
+  return $columns;
+} );
+add_filter( 'wp3dconf/stock/dashboard_rows', function( $rows, $config_id ) {
+  foreach ( $rows as $i => $row ) {
+    $rows[ $i ]['cells']['my_supplier'] = my_addon_supplier( $config_id, $row['uid'] );
+  }
+  return $rows;
+}, 10, 2 );
+```
+
+---
+
+#### `wp3dconf/stock/dashboard_configurator_notes`
+
+*Since 1.5.0. Pro, Stock Management module.* Filters the plain-text lines on a configurator's header row in the dashboard and its CSV, e.g. rules on the whole configuration.
+
+| Parameter    | Type     | Description |
+|--------------|----------|-------------|
+| `$notes`     | String[] | Lines |
+| `$config_id` | Int      | Configurator ID |
 
 ---
 

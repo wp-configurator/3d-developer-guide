@@ -310,6 +310,21 @@ import MyModuleEditor from './MyModuleEditor.vue';
 window.wp3dConf?.registerComponent?.(MyModuleEditor);
 ```
 
+**Adding a control type** *(1.5.0)*: a PHP control in `layer_settings_controls()` or
+`global_settings_controls()` can declare a `type` the editor does not have, and the
+module supplies the Vue component for it. The component gets the same props as the
+built-in controls, `setting` (the PHP definition) and `id` (the settings key). Prefix
+the type with your slug: the editor's own controls always win, and a type another
+module registered first is refused. A panel already on screen picks the control up
+when it registers.
+
+```ts
+import { registerControl } from 'wp3dconf-module-kit';
+import MyQuantityControl from './MyQuantityControl.vue';
+
+registerControl('my-module-quantity', MyQuantityControl); // or window.wp3dConf.registerControl
+```
+
 Inside `MyModuleEditor.vue`, read your PHP-side `editor_payload()` off
 `window.editorData.<editor_data_key()>` (camelCase slug by default, e.g.
 `window.editorData.myModule`).
@@ -334,13 +349,24 @@ import { createHostSaveSync } from 'wp3dconf-module-kit';
 const sync = createHostSaveSync({
   fieldName: 'my_module',        // matches Module_Base::post_field() default
   buildPayload: () => store.payload,
-  onSaved: () => store.markSaved(),
+  onSaved: (data) => store.markSaved(data?.my_module), // response data, since 1.5.0
+  onDraftSaved: (data) => store.markSaved(data?.my_module), // only if PHP hooks save_draft
   onSaveFailed: (message) => store.markSaveFailed(message),
 });
 
 sync.bindHostSave();   // call once, e.g. on component mount
 // sync.triggerSave(); // call to explicitly ask the host to save
 ```
+
+Your payload is posted on **Save draft** too, but the server only stores it if your
+module also hooks `wp3dconf/editor/save_draft` (see `hooks-backend.md`); `onSaved`
+fires for **Save** and autosave, `onDraftSaved` for **Save draft**. To send data back
+to your UI, add it to the response with `wp3dconf/editor/save_configurator_response`.
+Autosave stores your data without publishing the configurator.
+
+`onSaveFailed` fires when **Save**, **Save draft** or autosave fails. Since 1.5.0 its
+message is plain text, decoded from the server's HTML escaping: show it as text
+(`{{ message }}`, `textContent`), never with `v-html` or `innerHTML`.
 
 `fieldName` here **must** match what your PHP `post_field()` expects
 (the default is your slug with `-` → `_`) - that's the one place the slug

@@ -7,7 +7,7 @@
 
 Actions and filters available on the customer-facing configurator page - both JavaScript (Alpine.js) and PHP.
 
-Modules document their own hooks in their own guides: Custom Fields (`wp3dconf/custom_fields/*`, `wp3dconf/frontend/customFields/*`) in [custom-fields.md](custom-fields.md#extension-points), Custom Text (`wp3dconf/custom_text/*`) in [custom-text-developer-guide.md](custom-text-developer-guide.md).
+Modules document their own hooks in their own guides: Custom Fields (`wp3dconf/custom_fields/*`, `wp3dconf/frontend/customFields/*`) in [custom-fields.md](custom-fields.md#extension-points), Custom Text (`wp3dconf/custom_text/*`) in [custom-text-developer-guide.md](custom-text-developer-guide.md). The visitor analytics action `wp3dconf/frontend/analytics/track` is in [analytics.md](analytics.md#visitor-events).
 
 ---
 
@@ -164,6 +164,13 @@ Fire when a layer's enabled state changes (independent of selection/visibility �
 | `layer`   | Object | The layer object |
 | `store`   | Object | The Alpine.js store instance |
 
+**Disabling a layer from a module** *(1.5.0)*. Call `store.setLayerEnabled(uid, enabled, source)` with your module slug as `source`. Each source holds its own lock, and the layer stays disabled while any source holds one, so Conditional Logic re-enabling a layer cannot undo your reason for disabling it, and the other way round. These hooks fire only when the layer's state really changes, not for each lock. `store.getLockSources(uid)` lists who holds one. Without a `source`, callers share the `'core'` lock, as before. Conditional Logic uses `'conditional-logic'`, and its "select" action skips a layer another source has locked. `store.enabled` keeps its `{ uid: 'disabled' }` shape.
+
+```js
+store.setLayerEnabled('oak', false, 'my-module'); // disabled
+store.setLayerEnabled('oak', true, 'my-module');  // enabled again, unless another source still holds a lock
+```
+
 ---
 
 #### `wp3dconf/frontend/layer/shown` / `wp3dconf/frontend/layer/hidden`
@@ -258,6 +265,46 @@ addAction('wp3dconf/frontend/configuration/applied', function({ configuration, s
 ---
 
 ## JavaScript Filters
+
+#### `wp3dconf/frontend/price/total`
+
+*Since 1.5.0.* Filters a configuration's total after every layer is counted, in `computeTotals()`, which both the live total and `priceConfiguration()` (an inspiration card's price) use, so both show the same figure. Gets and returns the `{ total, regularPrice }` pair, so a discount can keep the regular price struck through. Anything that is not a pair of numbers is ignored. Change a single layer with `wp3dconf/frontend/price/layer_amounts` instead.
+
+| Parameter | Type   | Description |
+|-----------|--------|-------------|
+| `pair`    | Object | `{ total, regularPrice }` |
+| `context` | Object | `{ uids, amounts, context, store }` — `context` is `'page'` for the live total or `'preview'` for `priceConfiguration()` |
+
+```js
+addFilter('wp3dconf/frontend/price/total', function(pair) {
+  return { ...pair, total: pair.total * 0.9 }; // 10% off, regular price kept
+}, 10);
+```
+
+The server's matching filter is `wp3dconf/data/total_price`; the cart's is `wp3dconf/woocommerce/cart_item_price`.
+
+---
+
+#### `wp3dconf/frontend/configuration/resolved`
+
+*Since 1.5.0.* Filters the selection `store.resolveConfiguration()` works out for a configuration, before `applyConfiguration()` applies it or `priceConfiguration()` prices it, so an inspiration's shown price always matches what applying it gives. Use it to swap out an option that cannot be chosen right now. Return the same shape; anything else is ignored.
+
+| Parameter   | Type   | Description |
+|-------------|--------|-------------|
+| `resolved`  | Object | `{ parentUid: [childUid] }`, defaults filled in and missing options dropped |
+| `context`   | Object | `{ store, requested }` — `requested` is the map the caller asked for |
+
+```js
+addFilter('wp3dconf/frontend/configuration/resolved', function(resolved, { store }) {
+  // Drop any option that is disabled right now.
+  for (const parent of Object.keys(resolved)) {
+    resolved[parent] = resolved[parent].filter((uid) => store.isEnabled(uid));
+  }
+  return resolved;
+}, 10);
+```
+
+---
 
 #### `wp3dconf/frontend/price/layer_amounts`
 
@@ -473,6 +520,16 @@ add_action( 'wp3dconf/frontend/form/hidden_fields', function( $skin ) {
 
 ---
 
+#### `wp3dconf/frontend/total_price/after` *(since 1.5.0)*
+
+Fires inside the total price wrapper, after the price, in `templates/total-price.php`. Discount Rules prints its "You save" line here. A theme that overrides the template without this hook only loses what modules print here.
+
+| Parameter | Type   | Description |
+|-----------|--------|-------------|
+| `$skin`   | Object | Skin_Base instance |
+
+---
+
 ### Controls Rendering Actions
 
 These actions fire around the rendering of each control element in the frontend HTML output.
@@ -537,6 +594,9 @@ Every server-side figure — cart, checkout, orders, Get a Quote, Contact Form 7
 | `wp3dconf/data/manipulate_layer_price` | `$price`, `$layer`, `$data`, `$custom_data`, `$summary_uids` *(1.3.5)* | Have the last word on a layer's `price` / `sale_price` pair |
 | `wp3dconf/data/custom_data_string` | `$string`, `$uid`, `$custom_data`, `$data`, `$summary_uids` *(1.3.5)* | Change the text in brackets after a layer's name, e.g. `Width (1200 mm)`. Escaped when printed. |
 | `wp3dconf/data/custom_data_html` | `$html`, `$uid`, `$item`, `$summary_data` | Append HTML after a layer's row. **Escape it yourself** — it reaches emails and the PDF. |
+| `wp3dconf/summary/total_rows` *(1.5.0)* | `$rows`, `$args` (`config_id`, `summary_data`, `base_price`, `total_price`, `where`: `email`/`pdf`/`quote`, `quote_id`) | Add rows above the total in the quote and Contact Form 7 emails, the PDF summary and the admin quote screen, each `array( 'label' => text, 'value' => price HTML )`. The templates escape both. |
+| `wp3dconf/data/total_price` *(1.5.0)* | `$total`, `$base_price`, `$summary_data`, `$args` (`context`, `data`) | Change a configuration's total. `context` is `cart` (the undiscounted price stored at add-to-cart; change cart prices with `wp3dconf/woocommerce/cart_item_price`), `quote`, `cf7`, `pdf`, or empty from an older caller. A non-numeric result is ignored. |
+| `wp3dconf/data/summary_data` *(1.5.0)* | `$summary_data`, `$data`, `$custom_data`, `$flatten_uids` | Freeze a per-layer fact into the record, such as an option's SKU. Add keys under existing uids only; change prices with `manipulate_layer_price`. Escape when printing. |
 | `wp3dconf/data/sanitize_custom_data_value` | `$clean`, `$value`, `$key`, `$uid` | Coerce a posted custom-data value after the generic sanitizer |
 
 `$data` is the configurator's `Data_Repository`; `$custom_data` is every layer's custom data, keyed by uid. The total counts a sale price only when `0 < sale < regular` (`Utils::has_sale_price()`, `Utils::effective_price()`).
@@ -554,6 +614,66 @@ add_filter( 'wp3dconf/data/manipulate_layer_price', function ( $price, $layer ) 
 ```
 
 Make the same change in JS with `wp3dconf/frontend/price/layer_amounts`.
+
+---
+
+## PHP Filters – WooCommerce
+
+#### `wp3dconf/woocommerce/cart_item_price` *(since 1.5.0)*
+
+Filters a configured cart line's unit price on every cart recalculation, and when the line is restored from the session (so the mini-cart shows it too), starting from the configuration's undiscounted price stored when it was added. Use it for anything that depends on the shopper's current details, such as their account or address, so it is worked out again rather than frozen at add-to-cart. Only lines added from a configurator reach it. A negative or non-numeric result is ignored.
+
+The configured price is set at priority `1` on `woocommerce_before_calculate_totals` (`Woocommerce::CART_PRICE_PRIORITY`), so discount plugins that change prices on that hook at the usual priority apply on top of it.
+
+| Parameter        | Type   | Description |
+|------------------|--------|-------------|
+| `$total_price`   | float  | Unit price of the configuration |
+| `$cart_item`     | array  | Cart line, with `config_id`, `summary_data` and `_base_price` |
+| `$cart_item_key` | string | Cart line key |
+
+```php
+add_filter( 'wp3dconf/woocommerce/cart_item_price', function ( $price, $cart_item ) {
+	return current_user_can( 'wholesale_customer' ) ? $price * 0.9 : $price;
+}, 10, 2 );
+```
+
+---
+
+#### `wp3dconf/woocommerce/requires_configuration` *(since 1.5.0)*
+
+Filters whether a product can only be added to the cart from its configurator. By default a product linked to a configurator (its **3D Configurator** setting) is refused when added without a configuration — from a shop-page button, an `?add-to-cart=` link, "Order again" or the block Store API — and its shop-page button says **Customize** and opens the product page. Return `false` to sell such a product without a configuration too.
+
+| Parameter     | Type | Description |
+|---------------|------|-------------|
+| `$required`   | bool | `true` for a product linked to a configurator |
+| `$product_id` | int  | Product ID (the parent for a variation) |
+
+```php
+add_filter( 'wp3dconf/woocommerce/requires_configuration', function ( $required, $product_id ) {
+	return 123 === $product_id ? false : $required;
+}, 10, 2 );
+```
+
+---
+
+#### `wp3dconf/woocommerce/valid_config_id` *(since 1.5.0)*
+
+Filters whether a posted configurator may be added to the cart with a product. By default it may only when it is the product's own **3D Configurator** setting (`_wp3dconf_configurator_id`). Otherwise the add is refused with a notice, so a changed request cannot price a product from another configurator. Runs on `woocommerce_add_to_cart_validation` at priority 5, only when the request posts `wp3dconf-config-id`.
+
+| Parameter     | Type | Description |
+|---------------|------|-------------|
+| `$valid`      | bool | Whether the configurator belongs to the product |
+| `$config_id`  | int  | Posted configurator ID |
+| `$product_id` | int  | Product being added (the parent for a variation) |
+
+```php
+add_filter( 'wp3dconf/woocommerce/valid_config_id', function ( $valid, $config_id, $product_id ) {
+	// Also accept the configurators listed in a product's own meta.
+	$extra = (array) get_post_meta( $product_id, '_my_extra_configurators', true );
+
+	return $valid || in_array( $config_id, array_map( 'absint', $extra ), true );
+}, 10, 3 );
+```
 
 ---
 

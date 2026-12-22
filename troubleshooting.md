@@ -2,8 +2,8 @@
 
 **Audience:** developers debugging the plugin with its JavaScript and PHP loggers.
 **Not for:** shop owners looking for settings help.
-**Applies to:** plugin v1.3.5
-**Last updated:** 2026-10-16
+**Applies to:** plugin v1.4.1
+**Last updated:** 2026-12-03
 
 WP 3D Configurator provides logging tools on both the JavaScript and PHP sides to help you debug issues during development.
 
@@ -143,3 +143,18 @@ add_action( 'wp3dconf/frontend/before_skin_display', function( $skin_instance, $
   ] );
 }, 10, 2 );
 ```
+
+---
+
+## Raising a Support Ticket
+
+Pro only, since 1.4.1. **3D Configurator > Support** sends a ticket to our helpdesk without leaving the dashboard. It needs an active license, and only users who can `manage_options` see it.
+
+Each license can raise **7 tickets per calendar month**. The page shows how many are left. Paste the output of `$logger->export_as_text()` into the description when the issue is a PHP error.
+
+How it works, for anyone debugging a failed ticket:
+
+- The form posts to `admin-post.php` with the action `wp3dconf_support_ticket`, handled by `Support::handle_submit()` in `pro/class-support.php`.
+- The handler sends the license key, the EDD item ID (`Support::ITEM_ID`), `home_url()`, the email, subject, description and priority (1-4) to `https://my.wpconfigurator.com/wp-json/wpc-support/v1/tickets`. That relay checks the license, applies the monthly limit and creates the Freshdesk ticket, so no helpdesk key is stored on the site.
+- The relay returns the tickets left, which is kept in the `wp3dconf_support_tickets` option (not autoloaded) until the month changes.
+- Any error the relay returns, such as an inactive license, is shown as a notice on the Support page.
