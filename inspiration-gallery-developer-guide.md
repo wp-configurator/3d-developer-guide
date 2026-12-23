@@ -104,7 +104,7 @@ Copy `templates/inspiration-gallery.php` to `your-theme/wp3dconf/<plugin-slug>/i
 - the price markup inside each card (`wp3dconf-inspiration-price` and its `x-bind:hidden` / `x-text` calls), or leave it out to show no prices;
 - `data-id` on each card.
 
-The template receives `$args['heading']` (plain text, may be empty), `$args['items']` (the frontend items above), `$args['config_id']` and `$args['skin']`. It is printed inside the canvas wrapper, after the canvas, on `wp3dconf/frontend/canvas/after_canvas`.
+The template receives `$args['heading']` (plain text, may be empty), `$args['items']` (the frontend items above), `$args['config_id']` and `$args['skin']`. It is printed inside the canvas wrapper, under the canvas, on `wp3dconf/frontend/canvas/below_canvas` (since 1.5.1; before that it was on `after_canvas`, beside the overlays, which pushed the ones pinned to the canvas's bottom edge below the gallery). A theme that overrides `canvas.php` must fire `below_canvas` for the gallery to show.
 
 ### Styling
 
